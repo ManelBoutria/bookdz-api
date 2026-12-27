@@ -5,6 +5,9 @@ const connectDB = require("./config/db");
 const { apiLimiter } = require("./middleware/rateLimiters");
 const authRoutes = require("./routes/authRoutes");
 const productRoutes = require("./routes/productRoutes");
+const orderRoutes = require("./routes/orderRoutes");
+const Product = require("./models/Product");
+const User = require("./models/User");
 
 const app = express();
 
@@ -13,7 +16,7 @@ const origins = (process.env.CLIENT_ORIGIN || "http://localhost:5173")
   .split(",")
   .map((o) => o.trim());
 app.use(cors({ origin: origins }));
-app.use(express.json());
+app.use(express.json({ limit: "5mb" })); // photos from the phone are sent as base64
 
 app.get("/", (req, res) => {
   res.json({ message: "BookDZ API is running" });
@@ -23,6 +26,7 @@ app.get("/", (req, res) => {
 app.use("/api", apiLimiter);
 app.use("/api/auth", authRoutes);
 app.use("/api/products", productRoutes);
+app.use("/api/orders", orderRoutes);
 
 // Unknown route
 app.use((req, res) => {
@@ -45,6 +49,22 @@ if (!process.env.JWT_SECRET) {
   process.exit(1);
 }
 
-connectDB().then(() => {
+// Books created before sellers existed belong to the main admin account
+async function adoptOldBooks() {
+  try {
+    const admin = await User.findOne({ email: (process.env.ADMIN_EMAIL || "admin@bookdz.com").toLowerCase() });
+    if (!admin) return;
+    const r = await Product.updateMany(
+      { seller: null },
+      { seller: admin._id, sellerName: admin.shopName || "BookDZ" }
+    );
+    if (r.modifiedCount) console.log(`${r.modifiedCount} old books assigned to ${admin.email}`);
+  } catch (e) {
+    console.error("adoptOldBooks:", e.message);
+  }
+}
+
+connectDB().then(async () => {
+  await adoptOldBooks();
   app.listen(PORT, () => console.log(`Server running on port ${PORT}`));
 });

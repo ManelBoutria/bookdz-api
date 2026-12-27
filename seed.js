@@ -31,10 +31,6 @@ async function run() {
   await mongoose.connect(MONGODB_URI);
   console.log("MongoDB connected");
 
-  await Product.deleteMany({});
-  await Product.insertMany(books);
-  console.log(`${books.length} products inserted`);
-
   const email = ADMIN_EMAIL.toLowerCase();
   const exists = await User.findOne({ email });
   if (exists) {
@@ -44,6 +40,11 @@ async function run() {
     await User.create({ name: "Admin", email, passwordHash, role: "admin" });
     console.log("Admin created:", email);
   }
+
+  const admin = await User.findOne({ email });
+  await Product.deleteMany({});
+  await Product.insertMany(books.map((b) => ({ ...b, seller: admin._id, sellerName: "BookDZ" })));
+  console.log(`${books.length} products inserted`);
 
   await mongoose.disconnect();
 }

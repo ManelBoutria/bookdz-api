@@ -1,51 +1,24 @@
 const jwt = require("jsonwebtoken");
 
+// Reads "Authorization: Bearer <token>" and returns the token (or null)
 function getToken(req) {
   const header = req.headers.authorization || "";
   const [type, token] = header.split(" ");
   return type === "Bearer" && token ? token : null;
 }
 
-async function verifyAuth0Token(token) {
-  const domain = (process.env.AUTH0_DOMAIN || "")
-    .replace(/^https?:\/\//, "")
-    .replace(/\/$/, "");
+// Asks Auth0 who owns an OAuth2 access token (Google sign-in goes through Auth0)
+async function fetchAuth0Profile(token) {
+  const domain = process.env.AUTH0_DOMAIN;
   if (!domain) return null;
-
   const res = await fetch(`https://${domain}/userinfo`, {
     headers: { Authorization: `Bearer ${token}` },
   });
   if (!res.ok) return null;
-
-  const profile = await res.json();
-  return {
-    id: profile.sub,
-    name: profile.name || profile.nickname || profile.email,
-    email: profile.email,
-    role: "customer",
-    provider: "auth0",
-  };
+  return res.json();
 }
 
-async function verifyGithubToken(token) {
-  const res = await fetch("https://api.github.com/user", {
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "User-Agent": "bookdz-api",
-      Accept: "application/vnd.github+json",
-    },
-  });
-  if (!res.ok) return null;
-
-  const profile = await res.json();
-  return {
-    id: `github:${profile.id}`,
-    name: profile.name || profile.login,
-    role: "customer",
-    provider: "github",
-  };
-}
-
+// Protects a route: accepts our own JWT, or a raw Auth0 access token (customer only)
 async function protect(req, res, next) {
   const token = getToken(req);
   if (!token) {
@@ -57,29 +30,41 @@ async function protect(req, res, next) {
     req.user = { id: decoded.id, role: decoded.role, provider: "local" };
     return next();
   } catch (err) {
-    // not our JWT: maybe an OAuth2 access token
+    // not a valid JWT of ours: maybe it is an OAuth2 access token
   }
 
-  for (const verify of [verifyAuth0Token, verifyGithubToken]) {
-    try {
-      const oauthUser = await verify(token);
-      if (oauthUser) {
-        req.user = oauthUser;
-        return next();
-      }
-    } catch (err) {
-      // provider unreachable: try the next one
+  try {
+    const profile = await fetchAuth0Profile(token);
+    if (profile) {
+      req.user = {
+        id: `auth0:${profile.sub}`,
+        name: profile.name || profile.nickname,
+        role: "customer",
+        provider: "auth0",
+      };
+      return next();
     }
+  } catch (err) {
+    // Auth0 unreachable: treat as invalid token
   }
 
   return res.status(401).json({ message: "Invalid or expired token" });
 }
 
+// Only sellers (role "admin") may continue
 function adminOnly(req, res, next) {
   if (!req.user || req.user.role !== "admin") {
-    return res.status(403).json({ message: "Forbidden: admin access required" });
+    return res.status(403).json({ message: "Forbidden: seller access required" });
   }
   next();
 }
 
-module.exports = { protect, adminOnly };
+// Only buyers with a real account in our database
+function customerOnly(req, res, next) {
+  if (!req.user || req.user.role !== "customer" || req.user.provider !== "local") {
+    return res.status(403).json({ message: "Forbidden: buyer account required" });
+  }
+  next();
+}
+
+module.exports = { protect, adminOnly, customerOnly, fetchAuth0Profile };

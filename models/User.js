@@ -10,9 +10,13 @@ const userSchema = new mongoose.Schema(
       lowercase: true,
       trim: true,
     },
-    passwordHash: { type: String, required: true },
-    // "customer" can browse and buy, "admin" can manage products
+    passwordHash: { type: String, default: "" }, // empty for Google (Auth0) accounts
+    // "customer" = buyer, "admin" = seller (can manage ONLY their own books)
     role: { type: String, enum: ["customer", "admin"], default: "customer" },
+    phone: { type: String, default: "", trim: true },
+    address: { type: String, default: "", trim: true },
+    shopName: { type: String, default: "", trim: true },
+    provider: { type: String, default: "local" }, // "local" or "google"
   },
   { timestamps: true }
 );
